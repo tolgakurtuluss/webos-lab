@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Build the installers again for the current version
+        type: choice
+        options: [none, all, macos, windows, linux]
+        default: none
 
 permissions:
   contents: write
@@ -46,6 +52,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       release: ${{ steps.v.outputs.release }}
+      matrix: ${{ steps.v.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - id: v
@@ -54,7 +61,19 @@ jobs:
         run: |
           version=$(jq -r .version src-tauri/tauri.conf.json)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          # Intel runner for macOS: the Apple Silicon queue often has no capacity.
+          # The universal build still runs natively on both kinds of Mac.
+          all='[{"os":"windows-latest","args":""},{"os":"macos-15-intel","args":"--target universal-apple-darwin"},{"os":"ubuntu-22.04","args":""}]'
+          only="${{ inputs.rebuild }}"
+          case "$only" in
+            macos) all=$(echo "$all" | jq -c '[.[]|select(.os|startswith("macos"))]') ;;
+            windows) all=$(echo "$all" | jq -c '[.[]|select(.os|startswith("windows"))]') ;;
+            linux) all=$(echo "$all" | jq -c '[.[]|select(.os|startswith("ubuntu"))]') ;;
+          esac
+          echo "matrix={\"include\":$all}" >> "$GITHUB_OUTPUT"
+          if [ -n "$only" ] && [ "$only" != "none" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          elif gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release v$version already exists, nothing to publish."
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
@@ -66,14 +85,7 @@ jobs:
     if: needs.version.outputs.release == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            args: ""
-          - os: macos-latest
-            args: "--target universal-apple-darwin"
-          - os: ubuntu-22.04
-            args: ""
+      matrix: ${{ fromJSON(needs.version.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
