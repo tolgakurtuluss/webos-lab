@@ -48,7 +48,7 @@ webos-lab --version 24 --profile root --launch --log-file logs.jsonl app.ipk
 - Bu bir simülasyondur, TV'nin yerine geçmez. DRM, donanım video çözücüleri, TV performansı ve bellek sınırı taklit edilmez.
 - Native (ARM) uygulamalar ve servisler çalıştırılmaz, yalnızca mimari ve kütüphane bağımlılıkları raporlanır.
 - Luna cevapları ve izin tablosu belgelere ve topluluk bilgisine dayanır. Gerçek firmware ile farklılık olabilir.
-- macOS sürümü imzalı değildir. İlk açılışta uygulamaya sağ tıklayıp Aç demek gerekir.
+- macOS sürümü imzalı değildir. İlk açılışta macOS uygulamayı engeller: Sistem Ayarları > Gizlilik ve Güvenlik bölümünde "Yine de Aç" seçilir.
 
 ## İndirme
 

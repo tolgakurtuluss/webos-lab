@@ -114,7 +114,7 @@ jobs:
           releaseBody: |
             Downloads:
             - Windows: the .msi or the -setup.exe file
-            - macOS (Apple Silicon and Intel): the .dmg file. The build is not signed, so the first time right-click the app and choose Open.
+            - macOS (Apple Silicon and Intel): the .dmg file. The build is not signed: the first time, open System Settings > Privacy & Security and choose Open Anyway.
             - Linux: the .AppImage or the .deb file
 
             See the README for what each webOS version and TV profile simulates.
