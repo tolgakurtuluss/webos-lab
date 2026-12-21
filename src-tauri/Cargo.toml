@@ -1,6 +1,6 @@
 [package]
 name = "webos-lab"
-version = "0.2.0"
+version = "0.2.1"
 description = "Desktop test lab for LG webOS TV apps"
 authors = ["tolgakurtuluss"]
 license = "MIT"

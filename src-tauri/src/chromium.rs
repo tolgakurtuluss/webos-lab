@@ -76,7 +76,13 @@ pub fn find_executable(dir: &Path) -> Option<PathBuf> {
         "chrome-win32/chrome.exe",
         "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
     ];
-    candidates.iter().map(|c| dir.join(c)).find(|p| p.exists())
+    // Join one component at a time: a path with a forward slash in it makes
+    // Windows look for chrome.exe's side-by-side manifest in the wrong folder
+    // (error 14001, "side-by-side configuration is incorrect").
+    candidates
+        .iter()
+        .map(|c| c.split('/').fold(dir.to_path_buf(), |p, part| p.join(part)))
+        .find(|p| p.exists())
 }
 
 pub fn status(data_dir: &Path, v: &WebosVersion, custom: Option<&String>) -> EngineStatus {
@@ -277,6 +283,9 @@ pub fn command(spec: &LaunchSpec) -> tokio::process::Command {
     // the TV's 1920x1080 CSS viewport and the scale factor shrinks the window.
     let (w, h) = (1920u32, 1080u32);
     let mut cmd = tokio::process::Command::new(spec.executable);
+    if let Some(dir) = spec.executable.parent() {
+        cmd.current_dir(dir);
+    }
     cmd.arg(format!("--user-data-dir={}", spec.user_data_dir.display()))
         .arg(format!("--remote-debugging-port={}", spec.debug_port))
         .arg(format!("--user-agent={}", spec.user_agent))
@@ -306,6 +315,90 @@ pub fn command(spec: &LaunchSpec) -> tokio::process::Command {
 
 #[cfg(test)]
 mod tests {
+    /// Downloads the engines named in WEBOS_LAB_ENGINE_SMOKE (webOS version
+    /// ids, comma separated) and checks that each one starts and renders a
+    /// page. Run in CI on every OS: `cargo test -- --ignored engine_smoke`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn engine_smoke() {
+        let ids = std::env::var("WEBOS_LAB_ENGINE_SMOKE").unwrap_or_else(|_| "5".into());
+        let data_dir = std::env::temp_dir().join("webos-lab-engine-smoke");
+        let mut failed = Vec::new();
+        for id in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            match smoke_one(&data_dir, id).await {
+                Ok(msg) => eprintln!("PASS webOS {id}: {msg}"),
+                Err(msg) => {
+                    eprintln!("FAIL webOS {id}: {msg}");
+                    failed.push(id.to_string());
+                }
+            }
+        }
+        assert!(failed.is_empty(), "engines that did not start: {}", failed.join(", "));
+    }
+
+    async fn smoke_one(data_dir: &std::path::Path, id: &str) -> Result<String, String> {
+        let v = crate::profiles::version(id).ok_or("unknown version")?;
+        let major = v.chromium.ok_or("no Chromium engine")?;
+        let (folder, _) = match super::platform_for(major) {
+            Ok(x) => x,
+            Err(reason) => return Ok(format!("skipped on this OS: {reason}")),
+        };
+        let (position, _) = super::branch_position(v).await;
+        let (_, object, size) = super::find_snapshot(&folder, position).await.map_err(|e| e.to_string())?;
+        let exe = super::download(data_dir, &folder, major, &object, size, |_, _| {}).await.map_err(|e| e.to_string())?;
+        if cfg!(windows) && exe.to_string_lossy().contains('/') {
+            return Err(format!("path with a forward slash: {}", exe.display()));
+        }
+        let profile = data_dir.join(format!("profile-{id}"));
+        if major < 60 {
+            // No headless mode before Chromium 59: start a window and check
+            // that it is still running a few seconds later.
+            let mut child = tokio::process::Command::new(&exe)
+                .current_dir(exe.parent().unwrap())
+                .args(["--no-sandbox", "--no-first-run", "--disable-gpu"])
+                .arg(format!("--user-data-dir={}", profile.display()))
+                .arg("--app=data:text/html,ok")
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|e| format!("could not start {}: {e}", exe.display()))?;
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            return match child.try_wait().map_err(|e| e.to_string())? {
+                Some(status) => Err(format!("Chromium {major} exited right away: {status}")),
+                None => {
+                    let _ = child.kill().await;
+                    Ok(format!("Chromium {major} started"))
+                }
+            };
+        }
+        let out = tokio::process::Command::new(&exe)
+            .current_dir(exe.parent().unwrap())
+            .args(["--headless", "--disable-gpu", "--no-sandbox", "--no-first-run"])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args(["--dump-dom", "data:text/html,<p id=x>webos-lab-ok</p>"])
+            .output()
+            .await
+            .map_err(|e| format!("could not start {}: {e}", exe.display()))?;
+        if String::from_utf8_lossy(&out.stdout).contains("webos-lab-ok") {
+            Ok(format!("Chromium {major} rendered a page"))
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            Err(format!("Chromium {major} did not render: {} {}", out.status, err.chars().take(300).collect::<String>()))
+        }
+    }
+
+    #[test]
+    fn executable_path_uses_native_separators() {
+        let dir = std::env::temp_dir().join(format!("wl-exe-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("chrome-win")).unwrap();
+        std::fs::write(dir.join("chrome-win").join("chrome.exe"), b"").unwrap();
+        let found = super::find_executable(&dir).unwrap();
+        assert_eq!(found, dir.join("chrome-win").join("chrome.exe"));
+        if cfg!(windows) {
+            assert!(!found.to_string_lossy().contains('/'));
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::*;
 
     #[test]
