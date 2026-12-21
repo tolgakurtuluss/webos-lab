@@ -2,7 +2,9 @@
 
 A desktop app for testing LG webOS TV apps on your computer. Open an `.ipk`, pick a webOS version and a kind of TV, and the app runs in the browser engine that webOS version ships. Logs, Luna calls and version compatibility are all on one screen. Runs on Windows, macOS and Linux.
 
-![webOS Lab main screen](docs/screenshots/main.png)
+![An app running in webOS Lab](docs/screenshots/running.png)
+
+*The Awesome webOS catalog app running on webOS 6 (Chromium 79) with the rooted profile. The TV window opens next to the lab, which keeps showing the package, logs and permissions.*
 
 ## Quick start
 
@@ -13,6 +15,12 @@ A desktop app for testing LG webOS TV apps on your computer. Open an `.ipk`, pic
 5. Click **Launch**. The app opens in a TV window with a 1920×1080 viewport. Send remote keys with the on-screen buttons or the keyboard.
 
 ## Screens
+
+### Main window
+
+Open a package, pick the webOS version and the kind of TV, and launch. Logs fill in as the app runs.
+
+![webOS Lab main screen](docs/screenshots/main.png)
 
 ### Engines
 
