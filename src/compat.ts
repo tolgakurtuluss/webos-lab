@@ -286,7 +286,7 @@ export function scanSource(file: string, code: string, lineOffset = 0): FileResu
         if (node.regex) checkRegex(node.regex.pattern, node.regex.flags, node);
         break;
       case "Identifier": {
-        const feature = GLOBALS[node.name];
+        const feature = Object.prototype.hasOwnProperty.call(GLOBALS, node.name) ? GLOBALS[node.name] : undefined;
         if (feature) {
           const parent = ancestors[ancestors.length - 2];
           const isProp = parent && parent.type === "MemberExpression" && parent.property === node && !parent.computed;
@@ -301,7 +301,8 @@ export function scanSource(file: string, code: string, lineOffset = 0): FileResu
           break;
         }
         if (node.computed || node.property.type !== "Identifier") break;
-        const spec = MEMBERS[node.property.name];
+        // Own keys only: names like "constructor" or "toString" exist on every object.
+        const spec = Object.prototype.hasOwnProperty.call(MEMBERS, node.property.name) ? MEMBERS[node.property.name] : undefined;
         if (!spec) break;
         const [feature, owners] = spec.split("@");
         if (owners) {

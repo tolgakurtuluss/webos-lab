@@ -63,9 +63,25 @@
       if (orig) { try { orig.apply(window.console, arguments); } catch (e) {} }
     };
   });
+  var TEST_PATTERN = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">' +
+    '<rect width="274" height="760" fill="#c0c0c0"/><rect x="274" width="274" height="760" fill="#c0c000"/>' +
+    '<rect x="548" width="274" height="760" fill="#00c0c0"/><rect x="822" width="274" height="760" fill="#00c000"/>' +
+    '<rect x="1096" width="274" height="760" fill="#c000c0"/><rect x="1370" width="274" height="760" fill="#c00000"/>' +
+    '<rect x="1644" width="276" height="760" fill="#0000c0"/><rect y="760" width="1920" height="320" fill="#111"/>' +
+    '<text x="960" y="940" fill="#fff" font-family="sans-serif" font-size="56" text-anchor="middle">TV input (webOS Lab test pattern)</text></svg>');
   window.addEventListener('error', function (ev) {
     if (ev && ev.target && ev.target !== window && (ev.target.src || ev.target.href)) {
-      log('error', 'network', 'failed to load ' + (ev.target.src || ev.target.href));
+      var src = String(ev.target.src || ev.target.href);
+      var media = ev.target.tagName === 'SOURCE' ? ev.target.parentNode : ev.target;
+      if (/^ext:\/\//.test(src) && media && media.tagName === 'VIDEO') {
+        // HDMI and tuner inputs exist only on a TV: show colour bars instead.
+        media.poster = TEST_PATTERN;
+        media.style.background = '#000';
+        log('warn', 'system', 'TV input ' + src + ' is not available on a PC; showing a test pattern in its place');
+        return;
+      }
+      log('error', 'network', 'failed to load ' + src);
       return;
     }
     var where = ev.filename ? ' (' + ev.filename + ':' + ev.lineno + ':' + ev.colno + ')' : '';

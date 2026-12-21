@@ -196,7 +196,16 @@ pub fn analyse(source: String, control: BTreeMap<String, String>, root: &Path) -
     }
     apps.sort_by(|a, b| a.id.cmp(&b.id));
     services.sort_by(|a, b| a.id.cmp(&b.id));
-    services.dedup_by(|a, b| a.dir == b.dir);
+    services.dedup_by(|a, b| {
+        if a.dir == b.dir {
+            if a.kind == "js-service" {
+                b.kind = a.kind.clone();
+            }
+            true
+        } else {
+            false
+        }
+    });
 
     Ok(PackageInfo {
         source,

@@ -19,11 +19,13 @@ pub const BRIDGE_JS: &str = include_str!("../resources/bridge.js");
 pub async fn start(lab: Arc<Lab>) -> anyhow::Result<u16> {
     let app = Router::new()
         .route("/__webos_lab/bridge.js", get(bridge_js))
+        .route("/__webos_lab/service-response", post(service_response))
         .route("/__webos_lab/luna", post(luna))
         .route("/__webos_lab/cancel", post(cancel))
         .route("/__webos_lab/log", post(log))
         .route("/__webos_lab/poll", get(poll))
         .route("/app/{*path}", get(app_file))
+        .route("/media/{*path}", get(tv_path_file))
         .with_state(lab);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
@@ -61,10 +63,41 @@ async fn luna(State(lab): State<Arc<Lab>>, body: String) -> Response {
     axum::Json(json!({ "responses": responses })).into_response()
 }
 
+/// An answer from one of the app's own services, for a bridge in the page.
+async fn service_response(State(lab): State<Arc<Lab>>, body: String) -> Response {
+    let v = body_json(&body);
+    if !token_ok(&lab, &v) {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let bridge = v.get("bridge").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let response = v.get("response").cloned().unwrap_or(json!({ "returnValue": true }));
+    let service = v.get("service").and_then(|x| x.as_str()).unwrap_or("");
+    let method = v.get("method").and_then(|x| x.as_str()).unwrap_or("");
+    let ok = response.get("returnValue").and_then(|r| r.as_bool()) != Some(false);
+    let mut text = response.to_string();
+    if text.len() > 300 {
+        let cut = (0..=300).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        text.truncate(cut);
+        text.push('…');
+    }
+    lab.log(
+        if ok { "info" } else { "warn" },
+        "luna",
+        format!("{service}/{method}  ←  {text}"),
+        Some(json!({ "uri": format!("luna://{service}/{method}"), "fromAppService": true, "responses": [response.clone()] })),
+    );
+    if !bridge.starts_with("service-") {
+        lab.push_event(json!({ "type": "luna", "bridge": bridge, "response": response }));
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn cancel(State(lab): State<Arc<Lab>>, body: String) -> Response {
     let v = body_json(&body);
     if let Some(b) = v.get("bridge").and_then(|x| x.as_str()) {
         lab.subscriptions.lock().unwrap().retain(|s| s.bridge != b);
+        let (lab2, b) = (lab.clone(), b.to_string());
+        let _ = tokio::task::spawn_blocking(move || crate::services::cancel(&lab2, &b)).await;
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -123,6 +156,28 @@ fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
         }
     }
     Some(out)
+}
+
+/// The app's install folder on a TV, so that apps which work out their own
+/// folder from location.pathname get the same answer as on the TV.
+pub fn tv_app_dir(app_id: &str, profile: crate::profiles::DeviceProfile) -> String {
+    let root = if profile == crate::profiles::DeviceProfile::Retail { "/media/cryptofs/apps" } else { "/media/developer/apps" };
+    format!("{root}/usr/palm/applications/{app_id}")
+}
+
+async fn tv_path_file(State(lab): State<Arc<Lab>>, AxPath(path): AxPath<String>) -> Response {
+    let prefix = {
+        let s = lab.session.lock().unwrap();
+        s.as_ref().map(|s| tv_app_dir(&s.app_id, s.profile))
+    };
+    let full = format!("/media/{path}");
+    match prefix.and_then(|p| full.strip_prefix(&format!("{p}/")).map(|r| r.to_string())) {
+        Some(rest) => app_file(State(lab), AxPath(rest)).await,
+        None => {
+            lab.log("warn", "network", format!("404 {full} (outside the app folder)"), None);
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
 }
 
 async fn app_file(State(lab): State<Arc<Lab>>, AxPath(path): AxPath<String>) -> Response {

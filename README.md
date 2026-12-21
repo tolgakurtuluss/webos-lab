@@ -9,6 +9,9 @@ LG webOS TV uygulamalarını bilgisayarda, her webOS sürümünün kendi tarayı
 - **.ipk veya klasör açma:** Paketi açar, `appinfo.json` dosyasını kontrol eder (zorunlu alanlar, id biçimi, sürüm, ikonlar, webOS 26 için `requiredACG`), servisleri ve native ikili dosyaları listeler.
 - **Sürüme göre çalıştırma:** Web uygulamasını seçilen webOS sürümünün Chromium sürümüyle açar. Motorlar ilk kullanımda Chromium'un herkese açık snapshot deposundan indirilir. İstersen bir sürüm için kendi tarayıcını gösterebilirsin.
 - **Sahte Luna servisleri:** `PalmServiceBridge`, `webOS.service.request` ve `PalmSystem` uygulamanın içine eklenir. Sık kullanılan servisler (bağlantı, sistem bilgisi, cihaz kimliği, ses, uygulama yöneticisi, db8, bildirim, ayarlar, saat, güç) gerçeğe yakın cevap verir. Her cevabı Mocks sekmesinden değiştirebilirsin.
+- **Uygulamanın kendi servisleri:** Paketteki JavaScript servisleri (`usr/palm/services/...`) bilgisayardaki Node.js ile gerçekten çalışır ve uygulamanın bu servise yaptığı çağrılar gerçek koda gider. Servisin `webos-service` üzerinden yaptığı çağrılar da sahte Luna'dan geçer. Güvenlik için servislerin bilgisayarda program başlatması ve süreçlere sinyal göndermesi engellenir ve loglanır; izin vermek için `WEBOS_LAB_ALLOW_EXEC=1` ayarlanır (TV'deki ARM programları zaten bilgisayarda çalışmaz). Node.js kurulu değilse servis çağrıları "no mock" olarak görünür.
+- **TV klasör yolu:** Uygulama TV'deki kurulum yolundan açılır (`/media/developer/apps/usr/palm/applications/<id>/`, retail profilde `/media/cryptofs/...`). `location.pathname` ile kendi klasörünü bulan uygulamalar TV'deki yolu görür.
+- **HDMI ve yayın girişleri:** `ext://hdmi:1` gibi TV girişleri bilgisayarda yoktur; yerlerinde renk çubuklu test deseni gösterilir.
 - **TV profilleri ve yetkiler:** Retail (mağaza kurulumu), Developer Mode ve Rooted (Homebrew Channel). Permissions sekmesindeki tabloda her servis için profil başına izin ver, reddet veya "servis yok" seçilir. Reddedilen çağrılar TV'deki gibi `Denied method call` hatası döner. Rooted profilde `org.webosbrew.hbchannel.service` vardır ve `luna-send` komutları kuralları aşar.
 - **ACG kontrolü:** webOS 26 seçiliyken `requiredACG` tanımlıysa, listede olmayan bir izin grubuna ait çağrı reddedilir.
 - **Kumanda:** Ok tuşları, OK, Back (461) ve renkli tuşlar (403–406). TV penceresinde Esc ve Backspace Back, F1–F4 renkli tuşlardır.
@@ -33,6 +36,8 @@ LG webOS TV uygulamalarını bilgisayarda, her webOS sürümünün kendi tarayı
 
 Apple Silicon Mac'te Chromium 92'den eski motorlar Rosetta ile çalışır. Chromium 38 macOS'ta hiç çalışmaz.
 
+Linux'ta webOS 3 ve 4 motorları (Chromium 38 ve 53) güncel dağıtımlarda açılmaz: `libgconf-2` kaldırıldığı için yüklenmezler, kütüphane bulunsa da sistemdeki GTK ve HarfBuzz ile çakışıp çökerler (Ubuntu 24.04'te denendi). Bu sürümler için Windows kullanılabilir; uyumluluk taraması her sürümde çalışır.
+
 ## Komut satırı
 
 Uygulama bir paketi açılışta yükleyip doğrudan çalıştırabilir. Logları JSON satırları olarak bir dosyaya da yazabilir:
@@ -43,10 +48,18 @@ webos-lab --version 24 --profile root --launch --log-file logs.jsonl app.ipk
 
 `--version`: `3`, `4`, `5`, `6`, `22` ile `26` arası. `--profile`: `retail`, `devmode` veya `root`. `--params`: başlatma parametreleri (JSON).
 
+Paketin özetini (uygulamalar, appinfo kontrolü, servisler, native ikili dosyaların mimarisi ve kütüphaneleri) JSON olarak yazıp kapanmak için:
+
+```sh
+webos-lab --report rapor.json app.ipk
+```
+
 ## Sınırlar
 
 - Bu bir simülasyondur, TV'nin yerine geçmez. DRM, donanım video çözücüleri, TV performansı ve bellek sınırı taklit edilmez.
-- Native (ARM) uygulamalar ve servisler çalıştırılmaz, yalnızca mimari ve kütüphane bağımlılıkları raporlanır.
+- Native (ARM) uygulamalar ve native servisler çalıştırılmaz, yalnızca mimari ve kütüphane bağımlılıkları raporlanır.
+- Homebrew Channel'ın `exec` komutları rooted profilde de çalıştırılmaz, yalnızca loglanır.
+- Uygulama kendi paketinin dışındaki bir adrese (örneğin `http://127.0.0.1:8088/host`) geçerse webOS köprüsü o sayfada yoktur ve loglar orada durur.
 - Luna cevapları ve izin tablosu belgelere ve topluluk bilgisine dayanır. Gerçek firmware ile farklılık olabilir.
 - macOS sürümü imzalı değildir. İlk açılışta macOS uygulamayı engeller: Sistem Ayarları > Gizlilik ve Güvenlik bölümünde "Yine de Aç" seçilir.
 
@@ -80,6 +93,7 @@ npm run tauri build    # paket
 - `src-tauri/src/luna.rs`: izin kuralları, ACG ve sahte Luna servisleri
 - `src-tauri/src/chromium.rs`: motor indirme ve başlatma
 - `src-tauri/src/server.rs`: uygulamayı sunan ve köprüyü ekleyen yerel sunucu
+- `src-tauri/src/services.rs` ve `src-tauri/resources/service-host.cjs`: uygulamanın JS servislerini Node.js'te çalıştırma
 - `src-tauri/resources/bridge.js`: TV içinde çalışan ES5 köprüsü
 - `src/compat.ts`: uyumluluk taraması
 - `src/main.ts`: arayüz

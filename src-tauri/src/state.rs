@@ -90,6 +90,10 @@ pub struct Lab {
     pub events_notify: Notify,
     /// Active subscriptions: (bridge instance, uri) for re-sending updates.
     pub subscriptions: Mutex<Vec<crate::luna::Subscription>>,
+    /// Node.js process running the app's own JS services.
+    pub service_host: tokio::sync::Mutex<Option<tokio::process::Child>>,
+    pub service_port: Mutex<u16>,
+    pub service_ids: Mutex<Vec<String>>,
     /// Optional JSON-lines copy of every log entry (--log-file).
     pub log_file: Mutex<Option<std::fs::File>>,
     seq: AtomicU64,
@@ -116,6 +120,9 @@ impl Lab {
             events_notify: Notify::new(),
             subscriptions: Mutex::new(Vec::new()),
             log_file: Mutex::new(None),
+            service_host: tokio::sync::Mutex::new(None),
+            service_port: Mutex::new(0),
+            service_ids: Mutex::new(Vec::new()),
             seq: AtomicU64::new(1),
             log_seq: AtomicU64::new(1),
         }

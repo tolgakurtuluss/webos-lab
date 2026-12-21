@@ -42,7 +42,7 @@ const st = {
   running: false,
   logs: [] as LogEntry[],
   levels: new Set(["info", "warn", "error"]),
-  sources: new Set(["console", "luna", "network", "system", "engine", "lint"]),
+  sources: new Set(["console", "luna", "service", "network", "system", "engine", "lint"]),
   logVersion: "",
   logProfile: "",
   search: "",
@@ -336,7 +336,7 @@ function logFilters(onlyLuna: boolean) {
     ...(onlyLuna ? [] : [
       ...["debug", "info", "warn", "error"].map((l) => chip(st.levels, l, "lvl-" + l)),
       h("span", { class: "muted" }, "|"),
-      ...["console", "luna", "network", "system", "engine", "lint"].map((s) => chip(st.sources, s)),
+      ...["console", "luna", "service", "network", "system", "engine", "lint"].map((s) => chip(st.sources, s)),
     ]),
     h("select", { onchange: (e: Event) => { st.logVersion = (e.target as HTMLSelectElement).value; renderPane(); } },
       h("option", { value: "" }, "All versions"),

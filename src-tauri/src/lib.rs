@@ -6,6 +6,7 @@ mod ipk;
 mod luna;
 mod profiles;
 mod server;
+mod services;
 mod state;
 
 use serde::Serialize;
@@ -230,11 +231,15 @@ async fn launch_inner(lab: Arc<Lab>, app_id: String, version_id: String, profile
         engine_path: exe.clone(),
         user_data_dir: user_data_dir.clone(),
     };
+    let token_for_services = session.token.clone();
     *lab.session.lock().unwrap() = Some(session);
+    let services = lab.package.lock().unwrap().as_ref().map(|p| p.services.clone()).unwrap_or_default();
+    let lab_port = *lab.server_port.lock().unwrap();
+    services::start(lab.clone(), services, token_for_services, lab_port).await;
 
     let port = *lab.server_port.lock().unwrap();
     let main = app.main.trim_start_matches("./").replace(' ', "%20");
-    let url = format!("http://127.0.0.1:{port}/app/{main}");
+    let url = format!("http://127.0.0.1:{port}{}/{main}", server::tv_app_dir(&app.id, profile).replace(' ', "%20"));
     let scale = lab.settings.lock().unwrap().scale;
     let ua = v.user_agent();
     let mut cmd = chromium::command(&chromium::LaunchSpec {
@@ -261,8 +266,17 @@ async fn launch_inner(lab: Arc<Lab>, app_id: String, version_id: String, profile
                 if line.contains(":CONSOLE(") || line.trim().is_empty() {
                     continue;
                 }
-                let level = if line.contains(":FATAL:") { "error" } else { "debug" };
+                let missing_lib = line.contains("error while loading shared libraries");
+                let level = if line.contains(":FATAL:") || missing_lib { "error" } else { "debug" };
                 lab2.log(level, "engine", line, None);
+                if missing_lib {
+                    lab2.log(
+                        "error",
+                        "system",
+                        "The engine needs a library this system does not have. Old engines (webOS 3 and 4) usually don't run on current Linux; use Windows, or point this version at another browser in the Engines tab.",
+                        None,
+                    );
+                }
             }
         });
     }
@@ -283,6 +297,13 @@ async fn launch_inner(lab: Arc<Lab>, app_id: String, version_id: String, profile
                         "warn",
                         "system",
                         "The engine exited right away. Another window of this Chromium version may still be open from an earlier run; close it and launch again.",
+                        None,
+                    );
+                } else if !status.success() && started.elapsed() < std::time::Duration::from_secs(15) {
+                    lab3.log(
+                        "error",
+                        "system",
+                        format!("The engine stopped right after starting ({status}). Old engines (webOS 3 and 4) often crash on current Linux; Windows runs them."),
                         None,
                     );
                 } else {
@@ -334,6 +355,7 @@ fn close_leftover_engine(lab: &Lab, user_data_dir: &std::path::Path) {
 #[tauri::command]
 async fn stop(lab: State<'_, Arc<Lab>>) -> Res<()> {
     stop_child(&lab).await;
+    services::stop(&lab).await;
     lab.log("info", "system", "stopped", None);
     Ok(())
 }
@@ -458,7 +480,10 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 if let Some(lab) = window.try_state::<Arc<Lab>>() {
                     let lab = lab.inner().clone();
-                    tauri::async_runtime::block_on(stop_child(&lab));
+                    tauri::async_runtime::block_on(async {
+                        stop_child(&lab).await;
+                        services::stop(&lab).await;
+                    });
                 }
             }
         })
@@ -490,7 +515,7 @@ pub fn run() {
         .expect("error while running webOS Lab");
 }
 
-/// Command line: `webos-lab [--version 24] [--profile root] [--params JSON] [--launch] [--log-file out.jsonl] <app.ipk|folder>`
+/// Command line: `webos-lab [--version 24] [--profile root] [--params JSON] [--launch] [--log-file out.jsonl] [--report package.json] <app.ipk|folder>`
 #[derive(Debug, Default)]
 struct Cli {
     package: Option<String>,
@@ -499,6 +524,7 @@ struct Cli {
     params: Option<String>,
     launch: bool,
     log_file: Option<String>,
+    report: Option<String>,
 }
 
 impl Cli {
@@ -511,6 +537,7 @@ impl Cli {
                 "--profile" => cli.profile = it.next(),
                 "--params" => cli.params = it.next(),
                 "--log-file" => cli.log_file = it.next(),
+                "--report" => cli.report = it.next(),
                 "--launch" => cli.launch = true,
                 s if s.starts_with('-') => {}
                 _ => cli.package = Some(a),
@@ -531,6 +558,15 @@ async fn autorun(lab: Arc<Lab>, cli: Cli) {
             return;
         }
     };
+    if let Some(out) = &cli.report {
+        match serde_json::to_vec_pretty(&info).map_err(|e| e.to_string()).and_then(|b| std::fs::write(out, b).map_err(|e| e.to_string())) {
+            Ok(()) => lab.log("info", "system", format!("package report written to {out}"), None),
+            Err(err) => lab.log("error", "system", format!("could not write the report: {err}"), None),
+        }
+        if !cli.launch {
+            lab.app.exit(0);
+        }
+    }
     if !cli.launch {
         return;
     }

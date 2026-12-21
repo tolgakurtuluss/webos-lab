@@ -60,3 +60,9 @@ describe("compat scanner", () => {
     expect(r.parseError).toBeTruthy();
   });
 });
+
+it("ignores names that exist on every object", () => {
+  const r = scanSource("a.js", "var c = obj.constructor; var s = obj.toString(); var h = obj.hasOwnProperty('x'); var t = constructor;");
+  expect(r.parseError).toBeUndefined();
+  expect(r.findings).toEqual([]);
+});

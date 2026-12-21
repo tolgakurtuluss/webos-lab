@@ -224,12 +224,26 @@ pub fn call(lab: &Lab, bridge: &str, uri: &str, params: Value, privileged: bool)
     });
 
     let subscribe = params.get("subscribe").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut to_service = None;
     let (responses, mocked) = match &denied {
         Some(e) => (vec![e.clone()], true),
+        None if crate::services::owns(lab, &p.service) => {
+            let method = p.key[p.service.len()..].trim_start_matches('/').to_string();
+            match crate::services::forward(lab, bridge, &p.service, &method, &params) {
+                Ok(()) => {
+                    to_service = Some(String::new());
+                    (Vec::new(), true)
+                }
+                Err(e) => {
+                    to_service = Some(e.clone());
+                    (vec![err(e)], true)
+                }
+            }
+        }
         None => respond(lab, &session, &p, &params),
     };
 
-    if denied.is_none() && subscribe && responses.first().and_then(|r| r.get("returnValue")).and_then(|v| v.as_bool()) == Some(true) {
+    if to_service.is_none() && denied.is_none() && subscribe && responses.first().and_then(|r| r.get("returnValue")).and_then(|v| v.as_bool()) == Some(true) {
         lab.subscriptions.lock().unwrap().push(Subscription { bridge: bridge.to_string(), key: p.key.clone(), params: params.clone() });
     }
 
@@ -245,6 +259,11 @@ pub fn call(lab: &Lab, bridge: &str, uri: &str, params: Value, privileged: bool)
         (Some(_), _) => msg.push_str(&format!("  →  denied ({decision:?}, rule {rule})")),
         (None, false) => msg.push_str("  →  no mock (add one in the Mocks tab)"),
         _ => {}
+    }
+    match to_service.as_deref() {
+        Some("") => msg.push_str("  →  app service"),
+        Some(e) => msg.push_str(&format!("  →  app service error: {e}")),
+        None => {}
     }
     if let Some(note) = &acg_note {
         msg.push_str(&format!("  [{note}]"));
@@ -418,6 +437,14 @@ fn respond(lab: &Lab, s: &Session, p: &Parsed, params: &Value) -> (Vec<Value>, b
         }
         ("com.palm.systemservice", "/getPreferences") => ok(json!({ "locale": { "languageCode": "en", "countryCode": "us" } })),
         ("com.webos.service.tvpower", "/power/getPowerState") => ok(json!({ "state": "Active" })),
+        ("com.webos.service.tvpower", "/power/registerScreenSaverRequest" | "/power/responseScreenSaverRequest") => ok(json!({})),
+        ("com.webos.service.eim", "/getAllInputStatus") => ok(json!({
+            "totalCount": 2,
+            "devices": [
+                { "id": "HDMI_1", "label": "HDMI1", "port": 1, "appId": "com.webos.app.hdmi1", "connected": true, "activate": true },
+                { "id": "HDMI_2", "label": "HDMI2", "port": 2, "appId": "com.webos.app.hdmi2", "connected": false, "activate": false }
+            ]
+        })),
         ("com.webos.service.db" | "com.palm.db", m) => db_call(lab, m, params),
         ("org.webosbrew.hbchannel.service", "/getConfiguration") => ok(json!({
             "root": true,
